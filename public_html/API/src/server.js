@@ -24,7 +24,14 @@ app.locals.prisma = prisma;
 app.locals.imageUrl = publicImageUrl;
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      frameSrc: ["'self'", 'https://www.youtube-nocookie.com']
+    }
+  },
+  crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
 
 const allowedOrigins = String(process.env.FRONTEND_URL || 'https://elite24cd.vercel.app,https://elite-24-cd.onrender.com')
   .split(',')

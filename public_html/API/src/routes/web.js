@@ -9,13 +9,13 @@ const sanitizeHtml = require('sanitize-html');
 const { uniqueSlug } = require('../utils/slug');
 const { youtubeEmbedUrl } = require('../utils/youtube');
 const { storeImageBuffer, publicImageUrl } = require('../utils/storage');
+const { sanitizeArticleContent } = require('../utils/article-content');
 const rateLimit = require('express-rate-limit');
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false });
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/tiff', 'image/bmp', 'image/svg+xml'];
 const audioTypes = ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/aac', 'audio/mp4', 'audio/m4a'];
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 }, fileFilter: (req, file, cb) => cb(null, imageTypes.includes(file.mimetype) || audioTypes.includes(file.mimetype)) });
-const allowedHtml = { allowedTags: ['p', 'br', 'strong', 'em', 'u', 'h2', 'h3', 'blockquote', 'ul', 'ol', 'li', 'a', 'img'], allowedAttributes: { a: ['href', 'target', 'rel'], img: ['src', 'alt', 'title', 'loading'] }, allowedSchemes: ['http', 'https', 'mailto'] };
 
 function readToken(req) {
   const match = (req.headers.cookie || '').match(/elite_token=([^;]+)/);
@@ -59,7 +59,13 @@ router.get('/categorie/:slug', async (req, res, next) => {
 router.get('/article/:identifier', async (req, res, next) => {
   try {
     const value = req.params.identifier;
-    const article = await req.app.locals.prisma.article.findFirst({ where: { OR: [{ slug: value }, ...(Number.isInteger(Number(value)) ? [{ id: Number(value) }] : [])], statut: 'publie' }, include: { category: true } });
+    const article = await req.app.locals.prisma.article.findFirst({
+      where: { OR: [{ slug: value }, ...(Number.isInteger(Number(value)) ? [{ id: Number(value) }] : [])], statut: 'publie' },
+      include: {
+        category: true,
+        comments: { where: { statut: 'approuve' }, orderBy: { createdAt: 'desc' } }
+      }
+    });
     if (!article) return res.status(404).render('error', { message: 'Article introuvable.' });
     await req.app.locals.prisma.article.update({ where: { id: article.id }, data: { viewsCount: { increment: 1 } } });
     const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
@@ -153,7 +159,7 @@ router.post('/admin/articles', requireWebAuth, upload.fields([{ name: 'coverImag
       fs.writeFileSync(savedAudioPath, audioFile.buffer);
       finalMediaUrl = `/uploads/audio/${audioName}`;
     }
-    await prisma.article.create({ data: { titre, slug, contenu: sanitizeHtml(contenu, allowedHtml), categoryId: Number(categoryId), authorId: req.user.id, coverImage, mediaType, mediaUrl: finalMediaUrl, statut, publishedAt: statut === 'publie' ? new Date() : null } });
+    await prisma.article.create({ data: { titre, slug, contenu: sanitizeArticleContent(contenu), categoryId: Number(categoryId), authorId: req.user.id, coverImage, mediaType, mediaUrl: finalMediaUrl, statut, publishedAt: statut === 'publie' ? new Date() : null } });
     res.redirect('/admin');
   } catch (error) { if (savedPath && fs.existsSync(savedPath)) fs.unlinkSync(savedPath); if (savedAudioPath && fs.existsSync(savedAudioPath)) fs.unlinkSync(savedAudioPath); next(error); }
 });
@@ -176,7 +182,7 @@ router.post('/admin/articles/:id', requireWebAuth, upload.fields([{ name: 'cover
     const { titre, contenu, categoryId, statut = 'brouillon', mediaType = 'texte', mediaUrl } = req.body;
     if (mediaType === 'video' && !youtubeEmbedUrl(mediaUrl)) return res.status(400).render('article-form', { article: { ...req.body, id }, categories: await req.app.locals.prisma.category.findMany({ orderBy: { nom: 'asc' } }), error: 'Pour une vidéo, fournissez un lien YouTube valide.' });
     if (mediaType === 'audio' && !mediaUrl && !(req.files && req.files.audioFile && req.files.audioFile[0])) return res.status(400).render('article-form', { article: { ...req.body, id }, categories: await req.app.locals.prisma.category.findMany({ orderBy: { nom: 'asc' } }), error: 'Pour un podcast, ajoutez un fichier audio ou une URL audio valide.' });
-    const data = { titre, contenu: sanitizeHtml(contenu, allowedHtml), categoryId: Number(categoryId), mediaType, mediaUrl: mediaUrl || existing.mediaUrl || null, statut, publishedAt: statut === 'publie' ? (existing.publishedAt || new Date()) : null };
+    const data = { titre, contenu: sanitizeArticleContent(contenu), categoryId: Number(categoryId), mediaType, mediaUrl: mediaUrl || existing.mediaUrl || null, statut, publishedAt: statut === 'publie' ? (existing.publishedAt || new Date()) : null };
     const coverFile = req.files && req.files.coverImage ? req.files.coverImage[0] : null;
     if (coverFile) {
       data.coverImage = await storeImageBuffer(coverFile.buffer, `${existing.slug}-${Date.now()}`, { width: 1600, height: 900, quality: 82 });

@@ -8,11 +8,11 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const { uniqueSlug } = require('../utils/slug');
 const { youtubeVideoId } = require('../utils/youtube');
 const { storeImageBuffer } = require('../utils/storage');
+const { sanitizeArticleContent } = require('../utils/article-content');
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/tiff', 'image/bmp', 'image/svg+xml'];
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 }, fileFilter: (req, file, cb) => cb(null, imageTypes.includes(file.mimetype)) });
 router.use(requireAuth);
-const allowedHtml = { allowedTags: ['p', 'br', 'strong', 'em', 'u', 'h2', 'h3', 'blockquote', 'ul', 'ol', 'li', 'a', 'img'], allowedAttributes: { a: ['href', 'target', 'rel'], img: ['src', 'alt', 'title', 'loading'] }, allowedSchemes: ['http', 'https', 'mailto'] };
 
 router.get('/dashboard', async (req, res, next) => {
   try {
@@ -38,7 +38,7 @@ router.post('/articles', requireRole('admin', 'superadmin'), upload.single('cove
     if (req.file) {
       coverImage = await storeImageBuffer(req.file.buffer, `${slug}-${Date.now()}`, { width: 1600, height: 900, quality: 82 });
     }
-    const article = await prisma.article.create({ data: { titre, slug, contenu: sanitizeHtml(contenu, allowedHtml), categoryId: Number(categoryId), authorId: req.user.id, coverImage, mediaType, mediaUrl: mediaUrl || null, statut, publishedAt: statut === 'publie' ? new Date() : null } });
+    const article = await prisma.article.create({ data: { titre, slug, contenu: sanitizeArticleContent(contenu), categoryId: Number(categoryId), authorId: req.user.id, coverImage, mediaType, mediaUrl: mediaUrl || null, statut, publishedAt: statut === 'publie' ? new Date() : null } });
     res.status(201).json(article);
   } catch (error) {
     if (savedPath && fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
